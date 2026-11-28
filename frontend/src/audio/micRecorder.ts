@@ -1,81 +1,140 @@
-import { encodeWavBlob } from "./wavEncoder";
-
 /**
- * Clean uncompressed PCM WAV microphone recorder using Web Audio API.
- * Disables aggressive echoCancellation / AGC by default for cleaner singing vocals
- * (users wear headphones during recording), and exposes live RMS input level (0..1).
+ * Cross-platform microphone recorder powered by native MediaRecorder.
+ * Works reliably on iOS Safari (built-in mic, wired earphones, AirPods),
+ * Android Chrome, and Desktop browsers without conflicting AudioContexts
+ * or deprecated ScriptProcessorNode bugs.
  */
 export class MicRecorder {
-  private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
+  private recorder: MediaRecorder | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
-  private processor: ScriptProcessorNode | null = null;
-  private silentGain: GainNode | null = null;
 
-  private chunks: Float32Array[] = [];
-  private sampleRate = 44100;
+  private chunks: Blob[] = [];
+  private mimeType = "";
   private recording = false;
+  private startedAtMs = 0;
   private timeDomainData = new Uint8Array(256);
 
-  async prepare(): Promise<void> {
-    if (this.stream) return;
+  private pickMimeType(): string {
+    if (typeof MediaRecorder === "undefined") return "";
+    const candidates = [
+      "audio/mp4",
+      "audio/mp4;codecs=mp4a.40.2",
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+    ];
+    for (const mime of candidates) {
+      if (MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
+    }
+    return "";
+  }
+
+  async prepare(sharedAudioCtx?: AudioContext): Promise<void> {
+    if (this.stream && this.stream.active) return;
+
+    const isIOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          channelCount: 1,
-        },
+        audio: isIOS
+          ? true
+          : {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+              channelCount: 1,
+            },
       });
     } catch {
-      // Fallback for browsers/devices rejecting custom constraints
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     }
 
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.ctx = new AudioCtx();
-    this.sampleRate = this.ctx.sampleRate;
+    // Attach lightweight AnalyserNode to the shared AudioContext solely for VU level bars
+    if (sharedAudioCtx) {
+      try {
+        this.source?.disconnect();
+        this.analyser?.disconnect();
+        this.source = sharedAudioCtx.createMediaStreamSource(this.stream);
+        this.analyser = sharedAudioCtx.createAnalyser();
+        this.analyser.fftSize = 512;
+        this.timeDomainData = new Uint8Array(this.analyser.fftSize);
+        this.source.connect(this.analyser);
+      } catch {
+        this.analyser = null;
+      }
+    }
+  }
 
-    this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.analyser = this.ctx.createAnalyser();
-    this.analyser.fftSize = 512;
-    this.timeDomainData = new Uint8Array(this.analyser.fftSize);
+  async start(sharedAudioCtx?: AudioContext): Promise<void> {
+    await this.prepare(sharedAudioCtx);
+    if (!this.stream) {
+      throw new Error("麦克风未就绪");
+    }
 
-    // ScriptProcessorNode is universally supported across Safari/Chrome/Firefox
-    this.processor = this.ctx.createScriptProcessor(2048, 1, 1);
-    this.silentGain = this.ctx.createGain();
-    this.silentGain.gain.value = 0; // Never monitor mic back to speakers (avoids latency echo!)
+    this.chunks = [];
+    this.mimeType = this.pickMimeType();
 
-    this.processor.onaudioprocess = (ev) => {
-      if (!this.recording) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      this.chunks.push(new Float32Array(input));
+    const options: MediaRecorderOptions = {};
+    if (this.mimeType) {
+      options.mimeType = this.mimeType;
+    }
+    options.audioBitsPerSecond = 192000;
+
+    try {
+      this.recorder = new MediaRecorder(this.stream, options);
+    } catch {
+      this.recorder = new MediaRecorder(this.stream);
+      this.mimeType = this.recorder.mimeType || "";
+    }
+
+    this.recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        this.chunks.push(ev.data);
+      }
     };
 
-    this.source.connect(this.analyser);
-    this.source.connect(this.processor);
-    this.processor.connect(this.silentGain);
-    this.silentGain.connect(this.ctx.destination);
-  }
-
-  async start(): Promise<void> {
-    await this.prepare();
-    if (this.ctx && this.ctx.state === "suspended") {
-      await this.ctx.resume();
-    }
-    this.chunks = [];
+    this.startedAtMs = performance.now();
     this.recording = true;
+    // Use 250ms timeslice so data flushes incrementally on iOS Safari
+    this.recorder.start(250);
   }
 
-  stop(): { blob: Blob; durationSec: number } {
+  stop(): Promise<{ blob: Blob; durationSec: number }> {
+    const rec = this.recorder;
+    const elapsedSec = Math.max(0, (performance.now() - this.startedAtMs) / 1000);
     this.recording = false;
-    const totalSamples = this.chunks.reduce((acc, c) => acc + c.length, 0);
-    const durationSec = totalSamples / this.sampleRate;
-    const blob = encodeWavBlob(this.chunks, this.sampleRate);
-    this.chunks = [];
-    return { blob, durationSec };
+
+    if (!rec || rec.state === "inactive") {
+      const type = this.mimeType || "audio/mp4";
+      const blob = new Blob(this.chunks, { type });
+      this.chunks = [];
+      return Promise.resolve({ blob, durationSec: elapsedSec });
+    }
+
+    return new Promise((resolve) => {
+      rec.onstop = () => {
+        const finalType = rec.mimeType || this.mimeType || "audio/mp4";
+        const blob = new Blob(this.chunks, { type: finalType });
+        this.chunks = [];
+        this.recorder = null;
+        resolve({ blob, durationSec: elapsedSec });
+      };
+      try {
+        rec.stop();
+      } catch {
+        const finalType = this.mimeType || "audio/mp4";
+        const blob = new Blob(this.chunks, { type: finalType });
+        this.chunks = [];
+        this.recorder = null;
+        resolve({ blob, durationSec: elapsedSec });
+      }
+    });
   }
 
   getInputLevel(): number {
@@ -87,7 +146,7 @@ export class MicRecorder {
       sumSq += normalized * normalized;
     }
     const rms = Math.sqrt(sumSq / this.timeDomainData.length);
-    return Math.min(1, rms * 3.8);
+    return Math.min(1, rms * 4.2);
   }
 
   isRecording(): boolean {
@@ -97,20 +156,22 @@ export class MicRecorder {
   dispose() {
     this.recording = false;
     try {
-      this.processor?.disconnect();
+      if (this.recorder && this.recorder.state !== "inactive") {
+        this.recorder.stop();
+      }
+    } catch {
+      // ignore
+    }
+    this.recorder = null;
+    try {
       this.analyser?.disconnect();
       this.source?.disconnect();
-      this.silentGain?.disconnect();
     } catch {
       // ignore
     }
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
-    }
-    if (this.ctx) {
-      this.ctx.close().catch(() => {});
-      this.ctx = null;
     }
   }
 }

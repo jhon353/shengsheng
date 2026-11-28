@@ -124,7 +124,15 @@ export const api = {
     }
   ) => {
     const form = new FormData();
-    form.append("vocal_file", params.vocalBlob, "vocal.wav");
+    const mime = (params.vocalBlob.type || "").toLowerCase();
+    const ext = mime.includes("mp4") || mime.includes("aac")
+      ? "m4a"
+      : mime.includes("webm")
+      ? "webm"
+      : mime.includes("ogg")
+      ? "ogg"
+      : "wav";
+    form.append("vocal_file", params.vocalBlob, `vocal.${ext}`);
     form.append("title", params.title);
     form.append("start_offset_sec", String(params.startOffsetSec));
     form.append("offset_ms", String(params.offsetMs));

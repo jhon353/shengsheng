@@ -154,6 +154,12 @@ export class MixPreviewEngine {
 
   async play(fromOffset?: number): Promise<void> {
     if (!this.accompBuffer || !this.vocalBuffer) return;
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession) {
+        nav.audioSession.type = "playback";
+      }
+    } catch {}
     const ctx = this.ensureContext();
     if (ctx.state === "suspended") {
       await ctx.resume();

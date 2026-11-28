@@ -1,7 +1,7 @@
 /**
  * Sample-accurate dual-track Web Audio playback engine for Karaoke.
- * Plays accompaniment and original vocals in exact lockstep, allowing
- * instant, click-free switching or smooth blending between accompaniment & original.
+ * Includes iOS Safari synchronous unlock & AudioSession management so playback
+ * works reliably on iPhone speakers, wired earphones, and AirPods.
  */
 export class KtvPlaybackEngine {
   private ctx: AudioContext | null = null;
@@ -17,14 +17,16 @@ export class KtvPlaybackEngine {
   private playing = false;
   private startCtxTime = 0;
   private pauseOffset = 0;
-  private vocalLevel = 0; // 0 = pure accompaniment, 1 = full original vocals
+  private vocalLevel = 0;
   private masterVolume = 0.9;
   private onEndedCallback: (() => void) | null = null;
   private endCheckTimer: number | null = null;
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.masterVolume;
@@ -39,6 +41,40 @@ export class KtvPlaybackEngine {
       this.vocalsGain.connect(this.masterGain);
     }
     return this.ctx;
+  }
+
+  getContext(): AudioContext {
+    return this.ensureContext();
+  }
+
+  /**
+   * MUST be called synchronously inside a user click/tap handler before any await.
+   * Unlocks iOS Safari AudioContext and configures Web AudioSession so sound plays
+   * even when the iPhone hardware mute switch is enabled.
+   */
+  unlock(mode: "playback" | "play-and-record" = "playback") {
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession) {
+        nav.audioSession.type = mode;
+      }
+    } catch {
+      // Ignore if unsupported
+    }
+
+    const ctx = this.ensureContext();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    try {
+      const silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = silentBuf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore
+    }
   }
 
   async load(accompUrl: string, vocalsUrl?: string): Promise<number> {
@@ -190,12 +226,12 @@ export class KtvPlaybackEngine {
     try {
       this.accompSource?.stop();
     } catch {
-      // ignore already stopped
+      // ignore
     }
     try {
       this.vocalsSource?.stop();
     } catch {
-      // ignore already stopped
+      // ignore
     }
     this.accompSource?.disconnect();
     this.vocalsSource?.disconnect();

@@ -110,18 +110,18 @@ export const KaraokeStage: React.FC<Props> = ({
     };
   }, [song.id, song.has_vocals]);
 
-  const finishRecordingAndGoMix = useCallback(() => {
+  const finishRecordingAndGoMix = useCallback(async () => {
     const engine = engineRef.current;
     const rec = recorderRef.current;
     engine?.pause();
     setIsPlaying(false);
 
     if (rec && rec.isRecording()) {
-      const { blob, durationSec } = rec.stop();
+      const { blob, durationSec } = await rec.stop();
       setIsRecording(false);
       setMicLevel(0);
-      if (durationSec < 0.8) {
-        setMicError("录音时间太短，请至少唱满 1 秒后再保存。");
+      if (durationSec < 0.8 || blob.size < 200) {
+        setMicError("未能录到有效人声，请确认麦克风权限已开启并唱满 1 秒以上。");
         return;
       }
       onFinishTake({
@@ -286,8 +286,11 @@ export const KaraokeStage: React.FC<Props> = ({
     const engine = engineRef.current;
     if (!engine) return;
 
+    // Synchronously unlock iOS Safari AudioContext inside user tap
+    engine.unlock("playback");
+
     if (isRecording) {
-      finishRecordingAndGoMix();
+      await finishRecordingAndGoMix();
       return;
     }
 
@@ -315,7 +318,7 @@ export const KaraokeStage: React.FC<Props> = ({
   const handleRestart = async () => {
     if (countdown !== null) return;
     if (isRecording && recorderRef.current?.isRecording()) {
-      recorderRef.current.stop();
+      await recorderRef.current.stop();
       setIsRecording(false);
     }
     const engine = engineRef.current;
@@ -336,6 +339,9 @@ export const KaraokeStage: React.FC<Props> = ({
     const engine = engineRef.current;
     if (!engine) return;
 
+    // MUST unlock synchronously inside tap before any await (critical for iOS Safari!)
+    engine.unlock("play-and-record");
+
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       setMicError("手机/局域网录唱需要使用 https:// 访问（当前 HTTP 连接会被浏览器禁用麦克风）。");
       return;
@@ -345,7 +351,7 @@ export const KaraokeStage: React.FC<Props> = ({
       if (!recorderRef.current) {
         recorderRef.current = new MicRecorder();
       }
-      await recorderRef.current.prepare();
+      await recorderRef.current.prepare(engine.getContext());
     } catch {
       setMicError("未能开启麦克风，请在浏览器地址栏允许麦克风权限后再试。");
       return;
@@ -364,7 +370,7 @@ export const KaraokeStage: React.FC<Props> = ({
     setCountdown(null);
 
     recordStartOffsetRef.current = startFrom;
-    await recorderRef.current.start();
+    await recorderRef.current.start(engine.getContext());
     setIsRecording(true);
     await engine.play(startFrom);
     setIsPlaying(true);
@@ -374,7 +380,7 @@ export const KaraokeStage: React.FC<Props> = ({
     engineRef.current?.pause();
     setIsPlaying(false);
     if (recorderRef.current?.isRecording()) {
-      recorderRef.current.stop();
+      void recorderRef.current.stop();
     }
     setIsRecording(false);
     setMicLevel(0);

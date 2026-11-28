@@ -336,6 +336,11 @@ export const KaraokeStage: React.FC<Props> = ({
     const engine = engineRef.current;
     if (!engine) return;
 
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setMicError("手机/局域网录唱需要使用 https:// 访问（当前 HTTP 连接会被浏览器禁用麦克风）。");
+      return;
+    }
+
     try {
       if (!recorderRef.current) {
         recorderRef.current = new MicRecorder();

@@ -29,6 +29,31 @@ if [ ! -d "$ROOT_DIR/frontend/node_modules" ]; then
   (cd "$ROOT_DIR/frontend" && npm install)
 fi
 
+LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "")
+
+# Auto-generate self-signed HTTPS certificate for LAN mobile microphone access
+CERT_DIR="$ROOT_DIR/frontend/.certs"
+if command -v openssl >/dev/null 2>&1; then
+  mkdir -p "$CERT_DIR"
+  SAN="DNS:localhost,IP:127.0.0.1"
+  if [ -n "$LAN_IP" ]; then
+    SAN="$SAN,IP:$LAN_IP"
+  fi
+  if [ ! -f "$CERT_DIR/cert.pem" ] || [ ! -f "$CERT_DIR/san.txt" ] || [ "$(cat "$CERT_DIR/san.txt")" != "$SAN" ]; then
+    echo "🔐 正在生成本地 HTTPS 证书（用于手机局域网麦克风授权）..."
+    openssl req -x509 -newkey rsa:2048 -sha256 -days 365 -nodes \
+      -keyout "$CERT_DIR/key.pem" \
+      -out "$CERT_DIR/cert.pem" \
+      -subj "/CN=ShengSheng Local" \
+      -addext "subjectAltName=$SAN" >/dev/null 2>&1 && echo "$SAN" > "$CERT_DIR/san.txt" || true
+  fi
+fi
+
+PROTO="http"
+if [ -f "$CERT_DIR/cert.pem" ] && [ -f "$CERT_DIR/key.pem" ]; then
+  PROTO="https"
+fi
+
 # Start FastAPI backend
 (
   cd "$ROOT_DIR/backend"
@@ -50,13 +75,11 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
-LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "")
-
 echo "----------------------------------------------"
-echo "✅ 声声页面:   http://localhost:5173"
+echo "✅ 声声页面:   $PROTO://localhost:5173"
 echo "✅ 后端接口:   http://localhost:8000/api/health"
 if [ -n "$LAN_IP" ]; then
-  echo "📱 局域网访问: http://$LAN_IP:5173"
+  echo "📱 手机访问:   $PROTO://$LAN_IP:5173"
 fi
 echo "按 Ctrl+C 一键停止前后端服务"
 echo "----------------------------------------------"

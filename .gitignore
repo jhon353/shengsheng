@@ -1,0 +1,32 @@
+# Local audio cache, downloaded MVs, separated stems, user recordings & runtime binaries
+# NEVER commit copyrighted media or personal recordings!
+backend/data/
+*.wav
+*.mp3
+*.mp4
+*.m4a
+*.flac
+*.webm
+
+# Python
+backend/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+*.tsbuildinfo
+
+# OS & Editor & Env
+.DS_Store
+.env
+.env.local
+*.log
+.vscode/
+.idea/

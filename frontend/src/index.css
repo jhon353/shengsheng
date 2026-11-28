@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", sans-serif;
+    background-color: #0b0e14;
+    color: #f4f4f5;
+  }
+}
+
+/* Crisp dark studio slider with clean teal accent */
+input[type="range"].ktv-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.12);
+  height: 5px;
+  border-radius: 999px;
+  outline: none;
+  transition: background 0.15s ease;
+}
+
+input[type="range"].ktv-slider:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+input[type="range"].ktv-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #2dd4bf;
+  border: 2px solid #0b0e14;
+  box-shadow: 0 0 10px rgba(45, 212, 191, 0.45);
+  cursor: pointer;
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+input[type="range"].ktv-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+  background: #5eead4;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
